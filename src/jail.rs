@@ -93,7 +93,7 @@ fn dedot(path: &Path) -> PathBuf {
     comps.iter().map(|c| c.as_os_str()).collect()
 }
 
-static LOCK: Mutex<()> = parking_lot::const_mutex(());
+static LOCK: Mutex<()> = Mutex::new(());
 
 impl Jail {
     /// Creates a new jail that calls `f`, passing itself to `f`.
