@@ -470,6 +470,25 @@ mod tests {
     use super::Value;
 
     #[test]
+    fn value_metadata_fields_are_literal_keys() {
+        let value = Value::from(map!["___figment_value_value" => 1u64, "sibling" => 2]);
+        assert_eq!(value.deserialize::<Value>().unwrap(), value);
+
+        let figment = Figment::from(Serialized::default("entry", value))
+            .merge(Serialized::global("entry.___figment_value_id", "literal"));
+        let expected = figment.find_value("entry").unwrap();
+        let extracted: Value = figment.extract_inner("entry").unwrap();
+        assert_eq!(extracted, expected);
+
+        for path in ["", "___figment_value_value", "___figment_value_id", "sibling"] {
+            let source = expected.find_ref(path).unwrap().tag();
+            let actual = extracted.find_ref(path).unwrap().tag();
+            assert_eq!(actual, source);
+            assert_eq!(actual.profile(), source.profile());
+        }
+    }
+
+    #[test]
     fn find_traverses_arrays() {
         let data = map! {
             "items" => vec![

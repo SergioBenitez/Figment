@@ -463,7 +463,7 @@ impl<'de> Deserialize<'de> for Value {
         if a == b {
             de.deserialize_any(ValueVisitor)
         } else {
-            de.deserialize_struct(Value::NAME, Value::FIELDS, ValueVisitor)
+            de.deserialize_struct(Value::NAME, Value::FIELDS, TaggedValueVisitor)
         }
     }
 }
@@ -521,24 +521,8 @@ impl<'de> Visitor<'de> for ValueVisitor {
         where A: MapAccess<'de>
     {
         let mut dict = Dict::new();
-        let mut id: Option<Tag> = None;
-        let mut raw_val: Option<RawValue> = None;
         while let Some(key) = map.next_key::<String>()? {
-            if key == Value::FIELDS[0] {
-                id = Some(map.next_value()?);
-            } else if key == Value::FIELDS[1] {
-                raw_val = Some(map.next_value()?);
-            }  else {
-                dict.insert(key, map.next_value::<Value>()?);
-            }
-        }
-
-        if let Some(mut value) = raw_val {
-            if let Some(id) = id {
-                value.0.map_tag(|t| *t = id);
-            }
-
-            return Ok(value.0);
+            dict.insert(key, map.next_value::<Value>()?);
         }
 
         Ok(dict.into())
@@ -561,5 +545,36 @@ impl<'de> Visitor<'de> for ValueVisitor {
 
     fn visit_unit<E: de::Error>(self) -> result::Result<Self::Value, E> {
         Ok(Empty::Unit.into())
+    }
+}
+
+/// Decodes the value and tag supplied by `ConfiguredValueDe`.
+struct TaggedValueVisitor;
+
+impl<'de> Visitor<'de> for TaggedValueVisitor {
+    type Value = Value;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a figment value with its metadata tag")
+    }
+
+    fn visit_map<A>(self, mut map: A) -> result::Result<Self::Value, A::Error>
+        where A: MapAccess<'de>
+    {
+        let mut tag = Tag::Default;
+        let mut value: Option<RawValue> = None;
+        while let Some(key) = map.next_key::<String>()? {
+            if key == Value::FIELDS[0] {
+                tag = map.next_value()?;
+            } else if key == Value::FIELDS[1] {
+                value = Some(map.next_value()?);
+            } else {
+                map.next_value::<de::IgnoredAny>()?;
+            }
+        }
+
+        let RawValue(mut value) = value.ok_or_else(|| de::Error::missing_field(Value::FIELDS[1]))?;
+        value.map_tag(|t| *t = tag);
+        Ok(value)
     }
 }
