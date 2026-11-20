@@ -8,6 +8,7 @@ pub enum Trigger {
     Start,
     Inter { sec: u32 },
     Triple(usize, usize, usize),
+    #[serde(rename = "script.end")]
     End(String),
 }
 
@@ -23,7 +24,7 @@ triggers:
       sec: 5
   - !Inter { sec: 7, }
   - !Triple [1, 2, 3]
-  - !End Now
+  - !script.end Now
 ";
 
 const YAML2: &str = "
@@ -36,7 +37,7 @@ triggers:
     - 1
     - 2
     - 3
-  - End: Now
+  - script.end: Now
 ";
 
 #[test]

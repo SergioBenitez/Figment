@@ -11,6 +11,7 @@ use serde::de::{SeqAccess, MapAccess, VariantAccess};
 use crate::Figment;
 use crate::error::{Error, Kind, Result};
 use crate::key::KeyPath;
+use crate::util::dict;
 use crate::value::{Value, Num, Empty, Dict, Tag};
 
 pub(crate) struct MissingFieldDeserializer<'a, P: KeyPath + ?Sized>(pub &'a P);
@@ -463,7 +464,7 @@ impl<'de> Deserialize<'de> for Value {
         if std::any::type_name::<D>() == std::any::type_name::<serde_saphyr::Deserializer>() {
             let serde_saphyr::Tagged(RawValue(value), tag) = Deserialize::deserialize(de)?;
             return Ok(match tag.as_deref().and_then(|tag| tag.strip_prefix('!')) {
-                Some(name) if !name.is_empty() => crate::util::nest(name, value),
+                Some(name) if !name.is_empty() => dict![name => value].into(),
                 _ => value,
             });
         }
@@ -540,8 +541,8 @@ impl<'de> Visitor<'de> for ValueVisitor {
     }
 
     fn visit_enum<A: de::EnumAccess<'de>>(self, data: A) -> result::Result<Self::Value, A::Error> {
-        let (tag, variant) = data.variant::<String>()?;
-        Ok(crate::util::nest(&tag, variant.newtype_variant()?))
+        let (name, variant) = data.variant::<String>()?;
+        Ok(dict![name => variant.newtype_variant::<Value>()?].into())
     }
 
     fn visit_none<E: de::Error>(self) -> result::Result<Self::Value, E> {

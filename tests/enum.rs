@@ -1,7 +1,4 @@
-#![cfg(all(feature = "test", feature = "toml"))]
-
 use serde::{Deserialize, Serialize};
-use figment::{Figment, providers::{Format, Toml, Serialized, Env}};
 
 #[derive(Debug, Default, Deserialize, Serialize)]
 pub struct Config {
@@ -29,8 +26,11 @@ pub enum Baz {
     B(usize),
 }
 
+#[cfg(all(feature = "test", feature = "toml"))]
 #[test]
 fn test_enum_de() {
+    use figment::{Figment, providers::{Format, Toml, Serialized, Env}};
+
     let figment = || Figment::new()
         .merge(Serialized::defaults(Config {
             foo: None,
@@ -68,4 +68,26 @@ fn test_enum_de() {
 
         Ok(())
     })
+}
+
+#[test]
+fn literal_variant_names() {
+    use figment::value::Value;
+    use serde::de::value::{EnumAccessDeserializer, Error, MapAccessDeserializer, MapDeserializer};
+
+    #[derive(Debug, PartialEq, Deserialize, Serialize)]
+    enum Op {
+        #[serde(rename = "app.add")]
+        Add(u8),
+        #[serde(rename = "")]
+        Empty(u8),
+    }
+
+    for (name, op) in [("app.add", Op::Add(5)), ("", Op::Empty(5))] {
+        let map = MapDeserializer::<_, Error>::new(std::iter::once((name, 5u8)));
+        let de = EnumAccessDeserializer::new(MapAccessDeserializer::new(map));
+        let value: Value = Deserialize::deserialize(de).unwrap();
+        assert_eq!(value, Value::serialize(&op).unwrap());
+        assert_eq!(value.deserialize::<Op>().unwrap(), op);
+    }
 }
