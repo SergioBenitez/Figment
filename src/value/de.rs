@@ -457,6 +457,17 @@ impl<'de> Deserialize<'de> for RawValue {
 
 impl<'de> Deserialize<'de> for Value {
     fn deserialize<D: Deserializer<'de>>(de: D) -> result::Result<Value, D::Error> {
+        // Read the tag on `!Variant value` alongside its payload until
+        // serde-saphyr exposes it in deserialize_any (serde-saphyr#287).
+        #[cfg(feature = "yaml")]
+        if std::any::type_name::<D>() == std::any::type_name::<serde_saphyr::Deserializer>() {
+            let serde_saphyr::Tagged(RawValue(value), tag) = Deserialize::deserialize(de)?;
+            return Ok(match tag.as_deref().and_then(|tag| tag.strip_prefix('!')) {
+                Some(name) if !name.is_empty() => crate::util::nest(name, value),
+                _ => value,
+            });
+        }
+
         // Total hack to "fingerprint" our deserializer by checking if
         // human_readable changes, which does for ours but shouldn't for others.
         let (a, b) = (de.is_human_readable(), de.is_human_readable());

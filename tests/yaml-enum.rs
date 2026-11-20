@@ -1,7 +1,7 @@
 #![cfg(feature = "yaml")]
 
 use serde::Deserialize;
-use figment::{Figment, providers::{Format, Yaml}};
+use figment::{Figment, providers::{Format, Yaml, YamlExtended}, value::Dict};
 
 #[derive(Deserialize, PartialEq, Debug, Clone)]
 pub enum Trigger {
@@ -56,4 +56,16 @@ fn figment_yaml_deserize() {
     assert_eq!(script.triggers[2], Trigger::Inter { sec: 7 });
     assert_eq!(script.triggers[3], Trigger::Triple(1, 2, 3));
     assert_eq!(script.triggers[4], Trigger::End("Now".into()));
+}
+
+#[test]
+fn merged_nested_tags() {
+    let yaml = "
+        base: &base { op: !Outer [!___figment_value_id 1, !!str 2] }
+        copy: { <<: *base }
+    ";
+    let config = Figment::from(YamlExtended::string(yaml));
+    let copy: Dict = config.extract_inner("copy").unwrap();
+    let expected = Yaml::from_str("op: { Outer: [{ ___figment_value_id: 1 }, '2'] }").unwrap();
+    assert_eq!(copy, expected);
 }

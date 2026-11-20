@@ -534,17 +534,47 @@ macro_rules! impl_format {
 }
 
 #[cfg(feature = "yaml")]
+fn parse_yaml<T: DeserializeOwned>(
+    s: &str,
+    merge_keys: serde_saphyr::MergeKeyPolicy,
+    duplicate_keys: serde_saphyr::DuplicateKeyPolicy,
+) -> Result<T, serde_saphyr::Error> {
+    serde_saphyr::from_str_with_options(s, serde_saphyr::options! {
+        merge_keys: merge_keys,
+        duplicate_keys: duplicate_keys,
+        reject_tagged_field_names: false,
+        strict_booleans: true,
+        allow_numeric_underscores: false,
+        leading_zero_numbers_as_strings: true,
+        lowercase_radix_prefixes_only: true,
+        null_as_string: true,
+        non_finite_float_policy: serde_saphyr::NonFiniteFloatPolicy::PassThrough,
+        bom_inside_document_as_content: true,
+    })
+}
+
+#[cfg(feature = "yaml")]
+impl Yaml {
+    /// Parses YAML with `<<` as an ordinary mapping key.
+    ///
+    /// When reading a [`Value`](crate::value::Value), the parser can
+    /// [lose precision](https://github.com/bourumir-wyngs/serde-saphyr/issues/286)
+    /// on decimal integers outside the `i64` and `u64` ranges.
+    #[allow(clippy::should_implement_trait)]
+    pub fn from_str<T: DeserializeOwned>(s: &str) -> Result<T, serde_saphyr::Error> {
+        use serde_saphyr::{MergeKeyPolicy, DuplicateKeyPolicy};
+        parse_yaml(s, MergeKeyPolicy::AsOrdinary, DuplicateKeyPolicy::PassThrough)
+    }
+}
+
+#[cfg(feature = "yaml")]
 #[cfg_attr(nightly, doc(cfg(feature = "yaml")))]
 impl YamlExtended {
-    /// This "YAML Extended" format parser implements the draft ["Merge Key
-    /// Language-Independent Type for YAML™ Version
-    /// 1.1"](https://yaml.org/type/merge.html) spec via
-    /// [`serde_yaml::Value::apply_merge()`]. This method is _not_ intended to
-    /// be used directly but rather indirectly by making use of `YamlExtended`
-    /// as a provider. The extension is not part of any officially supported
-    /// YAML release and is deprecated entirely since YAML 1.2. Using
-    /// `YamlExtended` instead of [`Yaml`] enables merge keys, allowing YAML
-    /// like the following to parse with key merges applied:
+    /// Parses [`Yaml`] with the [YAML 1.1 merge key] extension. A `<<` entry
+    /// supplies keys from a mapping or a sequence of mappings. Explicit keys
+    /// take precedence over merged keys. YAML 1.2 omits this extension.
+    ///
+    /// [YAML 1.1 merge key]: https://yaml.org/type/merge.html
     ///
     /// ```yaml
     /// tasks:
@@ -612,14 +642,13 @@ impl YamlExtended {
     /// });
     /// ```
     #[allow(clippy::should_implement_trait)]
-    pub fn from_str<T: DeserializeOwned>(s: &str) -> serde_yaml::Result<T> {
-        let mut value: serde_yaml::Value = serde_yaml::from_str(s)?;
-        value.apply_merge()?;
-        T::deserialize(value)
+    pub fn from_str<T: DeserializeOwned>(s: &str) -> Result<T, serde_saphyr::Error> {
+        use serde_saphyr::{MergeKeyPolicy, DuplicateKeyPolicy};
+        parse_yaml(s, MergeKeyPolicy::Merge, DuplicateKeyPolicy::Error)
     }
 }
 
 impl_format!(Toml "TOML"/"toml": toml_edit::de::from_str, toml_edit::de::Error);
-impl_format!(Yaml "YAML"/"yaml": serde_yaml::from_str, serde_yaml::Error);
+impl_format!(Yaml "YAML"/"yaml": Yaml::from_str, serde_saphyr::Error);
 impl_format!(Json "JSON"/"json": serde_json::from_str, serde_json::error::Error);
-impl_format!(YamlExtended "YAML Extended"/"yaml": YamlExtended::from_str, serde_yaml::Error);
+impl_format!(YamlExtended "YAML Extended"/"yaml": YamlExtended::from_str, serde_saphyr::Error);
