@@ -1,8 +1,7 @@
 use std::fmt;
 
 use crate::{Profile, Provider, Metadata};
-use crate::coalesce::Coalescible;
-use crate::value::{Map, Dict, Value};
+use crate::value::{Map, Dict, Value, Strategy};
 use crate::error::Error;
 use crate::util::nest;
 
@@ -753,7 +752,7 @@ impl Provider for Env {
                 .into_dict()
                 .expect("key is non-empty: must have dict");
 
-            dict = dict.merge(nested_dict);
+            dict = dict.coalesce(nested_dict, Strategy::Merge);
         }
 
         Ok(self.profile.collect(dict))

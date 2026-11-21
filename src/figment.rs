@@ -6,10 +6,9 @@ use serde::de::Deserialize;
 use crate::{Profile, Provider, Metadata};
 use crate::error::{Error, Result};
 use crate::key::KeyPath;
-use crate::value::{Value, Map, Dict, Tag, Interpreter};
+use crate::value::{Value, Map, Dict, Tag, Interpreter, Strategy};
 use crate::value::{ConfiguredValueDe, DefaultInterpreter, LossyInterpreter};
 use crate::value::MissingFieldDeserializer;
-use crate::coalesce::{Coalescible, Order};
 
 /// Combiner of [`Provider`]s for configuration value extraction.
 ///
@@ -66,7 +65,8 @@ use crate::coalesce::{Coalescible, Order};
 /// [`merge`]: Figment::merge()
 /// [`admerge`]: Figment::admerge()
 ///
-/// For examples, refer to each strategy's documentation.
+/// For examples, refer to each strategy's documentation. To apply these
+/// strategies to two dictionaries directly, use [`Dict::coalesce()`].
 ///
 /// ## Key Ordering
 ///
@@ -158,13 +158,13 @@ impl Figment {
     }
 
     #[track_caller]
-    fn provide<T: Provider>(mut self, provider: T, order: Order) -> Self {
+    fn provide<T: Provider>(mut self, provider: T, strategy: Strategy) -> Self {
         if let Some(map) = provider.__metadata_map() {
             self.metadata.extend(map.iter().map(|(&tag, md)| (tag, Arc::clone(md))));
         }
 
         if let Some(profile) = provider.profile() {
-            self.profile = self.profile.coalesce(profile, order);
+            strategy.apply_precedence(&mut self.profile, profile);
         }
 
         let (mut metadata, data) = (provider.metadata(), provider.data());
@@ -177,12 +177,17 @@ impl Figment {
             (Ok(_), e@Err(_)) => e,
             (Err(e), Ok(_)) => Err(e.provided_by(&self.metadata[&tag])),
             (Err(e), Err(prev)) => Err(e.provided_by(&self.metadata[&tag]).chain(prev)),
-            (Ok(mut new), Ok(old)) => {
-                new.iter_mut()
-                    .flat_map(|(p, map)| std::iter::repeat(p).zip(map.values_mut()))
-                    .for_each(|(p, v)| v.map_tag(|t| *t = tag.for_profile(p)));
+            (Ok(new), Ok(mut old)) => {
+                for (profile, mut incoming) in new {
+                    let tag = tag.for_profile(&profile);
+                    for value in incoming.values_mut() {
+                        value.map_tag(|t| *t = tag);
+                    }
 
-                Ok(old.coalesce(new, order))
+                    strategy.coalesce_dict(old.entry(profile).or_default(), incoming);
+                }
+
+                Ok(old)
             }
         };
 
@@ -227,7 +232,7 @@ impl Figment {
     /// ```
     #[track_caller]
     pub fn join<T: Provider>(self, provider: T) -> Self {
-        self.provide(provider, Order::Join)
+        self.provide(provider, Strategy::Join)
     }
 
     /// Joins `provider` into the current figment while concatenating vectors.
@@ -268,7 +273,7 @@ impl Figment {
     /// ```
     #[track_caller]
     pub fn adjoin<T: Provider>(self, provider: T) -> Self {
-        self.provide(provider, Order::Adjoin)
+        self.provide(provider, Strategy::Adjoin)
     }
 
     /// Merges `provider` into the current figment.
@@ -309,7 +314,7 @@ impl Figment {
     /// ```
     #[track_caller]
     pub fn merge<T: Provider>(self, provider: T) -> Self {
-        self.provide(provider, Order::Merge)
+        self.provide(provider, Strategy::Merge)
     }
 
     /// Merges `provider` into the current figment while concatenating vectors.
@@ -350,7 +355,7 @@ impl Figment {
     /// ```
     #[track_caller]
     pub fn admerge<T: Provider>(self, provider: T) -> Self {
-        self.provide(provider, Order::Admerge)
+        self.provide(provider, Strategy::Admerge)
     }
 
     /// Sets the profile to extract from to `profile`.
@@ -374,12 +379,12 @@ impl Figment {
         let def = map.remove(&Profile::Default).unwrap_or_default();
         let global = map.remove(&Profile::Global).unwrap_or_default();
 
-        let map = match map.remove(&self.profile) {
-            Some(v) if self.profile.is_custom() => def.merge(v).merge(global),
-            _ => def.merge(global)
+        let selected = match map.remove(&self.profile) {
+            Some(dict) => def.coalesce(dict, Strategy::Merge),
+            None => def,
         };
 
-        Ok(Value::Dict(Tag::Default, map))
+        Ok(Value::Dict(Tag::Default, selected.coalesce(global, Strategy::Merge)))
     }
 
     /// Returns a new `Figment` containing only the sub-dictionaries at `key`.

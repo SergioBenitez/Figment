@@ -163,17 +163,24 @@ fn only_surviving_values_contribute() {
 
 #[test]
 fn empty_containers_use_their_provider() {
-    for empty in [Value::from(Dict::new()), Value::from(Vec::<Value>::new())] {
+    for (empty, admerge_origin) in [
+        (Value::from(Dict::new()), "second"),
+        (Value::from(Vec::<Value>::new()), "first"),
+    ] {
         let figment = Figment::from(source("first", "empty", &empty));
+        let second = source("second", "empty", &empty);
         let error = assert_error!(figment.extract_inner::<bool>("empty"),
             at ["empty"], from ["first"]);
 
         assert!(error.to_string().ends_with("\n  from first (profile \"default\")"));
 
-        let merged = figment.clone().merge(source("second", "empty", &empty));
+        let merged = figment.clone().merge(&second);
         assert_error!(merged.extract_inner::<bool>("empty"), at ["empty"], from ["second"]);
 
-        let joined = figment.join(source("second", "empty", &empty));
+        let admerged = figment.clone().admerge(&second);
+        assert_error!(admerged.extract_inner::<bool>("empty"), at ["empty"], from [admerge_origin]);
+
+        let joined = figment.join(&second);
         assert_error!(joined.extract_inner::<bool>("empty"), at ["empty"], from ["first"]);
     }
 }

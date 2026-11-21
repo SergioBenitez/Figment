@@ -14,6 +14,6 @@ pub mod magic;
 pub(crate) use {self::ser::*, self::de::*};
 
 pub use tag::Tag;
-pub use dict::Dict;
+pub use dict::{Dict, Strategy};
 pub use value::{Value, Map, Num, Empty};
 pub use uncased::{Uncased, UncasedStr};

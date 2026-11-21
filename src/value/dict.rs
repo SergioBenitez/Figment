@@ -205,6 +205,76 @@ impl Dict {
     pub fn retain(&mut self, mut f: impl FnMut(&str, &mut Value) -> bool) {
         self.0.retain(|key, value| f(key, value));
     }
+
+    /// Returns a dictionary with all keys from `self` and `other`, using
+    /// `strategy` to resolve conflicts.
+    ///
+    /// A key found in only one dictionary keeps its value. If both values at
+    /// a key are dictionaries, coalesces them recursively with `strategy`.
+    /// For every other conflict in `a.coalesce(b, strategy)`, the strategy
+    /// determines which value to use.
+    ///
+    /// | Strategy    | Two arrays                | All other conflicts |
+    /// |-------------|---------------------------|---------------------|
+    /// | [`Join`]    | Array from `a`            | Value from `a`      |
+    /// | [`Adjoin`]  | Elements of `a`, then `b` | Value from `a`      |
+    /// | [`Merge`]   | Array from `b`            | Value from `b`      |
+    /// | [`Admerge`] | Elements of `a`, then `b` | Value from `b`      |
+    ///
+    /// When both values are dictionaries, [`Join`] and [`Adjoin`] keep the
+    /// [tag] of the value in `a`, while [`Merge`] and [`Admerge`] use the tag
+    /// of the value in `b`. A concatenated array keeps the tag of the array
+    /// in `a`. Each element keeps its own tag.
+    ///
+    /// [tag]: Value::tag()
+    /// [`Join`]: Strategy::Join
+    /// [`Adjoin`]: Strategy::Adjoin
+    /// [`Merge`]: Strategy::Merge
+    /// [`Admerge`]: Strategy::Admerge
+    ///
+    /// # Example
+    ///
+    /// ```rust
+    /// use figment::{util::dict, value::Strategy::*};
+    ///
+    /// let a = dict! {
+    ///     "server" => dict!["port" => 80, "workers" => 4],
+    ///     "hosts" => &["a"],
+    /// };
+    /// let b = dict! {
+    ///     "server" => dict!["port" => 443, "tls" => true],
+    ///     "hosts" => &["b"],
+    /// };
+    ///
+    /// let coalesce = |strategy| a.clone().coalesce(b.clone(), strategy);
+    ///
+    /// assert_eq!(coalesce(Join), dict! {
+    ///     "server" => dict!["port" => 80, "workers" => 4, "tls" => true],
+    ///     "hosts" => &["a"],
+    /// });
+    /// assert_eq!(coalesce(Adjoin), dict! {
+    ///     "server" => dict!["port" => 80, "workers" => 4, "tls" => true],
+    ///     "hosts" => &["a", "b"],
+    /// });
+    /// assert_eq!(coalesce(Merge), dict! {
+    ///     "server" => dict!["port" => 443, "workers" => 4, "tls" => true],
+    ///     "hosts" => &["b"],
+    /// });
+    /// assert_eq!(coalesce(Admerge), dict! {
+    ///     "server" => dict!["port" => 443, "workers" => 4, "tls" => true],
+    ///     "hosts" => &["a", "b"],
+    /// });
+    ///
+    /// assert_eq!(b.coalesce(a, Admerge), dict! {
+    ///     "server" => dict!["port" => 80, "tls" => true, "workers" => 4],
+    ///     "hosts" => &["b", "a"],
+    /// });
+    /// ```
+    #[must_use]
+    pub fn coalesce(mut self, other: Self, strategy: Strategy) -> Self {
+        strategy.coalesce_dict(&mut self, other);
+        self
+    }
 }
 
 impl fmt::Debug for Dict {
@@ -256,6 +326,63 @@ impl Serialize for Dict {
 impl<'de> Deserialize<'de> for Dict {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         MapImpl::deserialize(deserializer).map(Self)
+    }
+}
+
+/// How [`Dict::coalesce()`] resolves conflicting values.
+///
+/// In `a.coalesce(b, strategy)`, values from `a` are the _existing_ values
+/// and values from `b` are the _incoming_ values. All strategies coalesce
+/// dictionaries recursively when both values at a key are dictionaries.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Strategy {
+    /// Keeps the existing value.
+    Join,
+    /// Concatenates two arrays, existing elements first. Otherwise keeps the
+    /// existing value.
+    Adjoin,
+    /// Uses the incoming value.
+    Merge,
+    /// Concatenates two arrays, existing elements first. Otherwise uses the
+    /// incoming value.
+    Admerge,
+}
+
+impl Strategy {
+    pub(crate) fn apply_precedence<T>(self, existing: &mut T, incoming: T) {
+        match self {
+            Self::Join | Self::Adjoin => {}
+            Self::Merge | Self::Admerge => *existing = incoming,
+        }
+    }
+
+    pub(crate) fn coalesce_dict(self, existing: &mut Dict, incoming: Dict) {
+        use backend::Entry::{Occupied, Vacant};
+
+        if existing.is_empty() {
+            *existing = incoming;
+            return;
+        }
+
+        for (key, value) in incoming {
+            match existing.0.entry(key) {
+                Occupied(mut entry) => self.coalesce_value(entry.get_mut(), value),
+                Vacant(entry) => { entry.insert(value); }
+            }
+        }
+    }
+
+    fn coalesce_value(self, existing: &mut Value, incoming: Value) {
+        match (existing, incoming) {
+            (Value::Dict(tag, a), Value::Dict(incoming_tag, b)) => {
+                self.apply_precedence(tag, incoming_tag);
+                self.coalesce_dict(a, b);
+            }
+            (Value::Array(_, a), Value::Array(_, b))
+                if matches!(self, Self::Adjoin | Self::Admerge) => a.extend(b),
+            (a, b) => self.apply_precedence(a, b),
+        }
     }
 }
 

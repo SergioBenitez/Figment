@@ -590,7 +590,6 @@ pub mod error;
 pub mod util;
 mod figment;
 mod profile;
-mod coalesce;
 mod metadata;
 mod provider;
 
